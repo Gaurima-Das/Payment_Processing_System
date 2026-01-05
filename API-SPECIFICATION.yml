@@ -1,0 +1,786 @@
+openapi: 3.0.3
+info:
+  title: Payment Processing API
+  description: |
+    Payment processing API integrated with Authorize.Net for handling credit card transactions.
+    
+    ## Features
+    - Process direct charge (purchase) transactions
+    - Authorize and capture transactions (two-step)
+    - Refund settled transactions
+    - Void unsettled transactions
+    - Transaction history and retrieval
+    
+    ## Authentication
+    Currently, the API uses Authorize.Net credentials configured via environment variables.
+    In production, consider implementing API key authentication.
+    
+    ## Base URL
+    - Development: `http://localhost:8001`
+    - Production: TBD
+    
+  version: 1.0.0
+  contact:
+    name: Payment Processing System
+    email: support@example.com
+  license:
+    name: MIT
+    url: https://opensource.org/licenses/MIT
+
+servers:
+  - url: http://localhost:8001
+    description: Local development server
+  - url: https://api.example.com
+    description: Production server (example)
+
+tags:
+  - name: Health
+    description: Health check endpoints
+  - name: Payments
+    description: Payment processing operations
+  - name: Transactions
+    description: Transaction history and retrieval
+
+paths:
+  /:
+    get:
+      tags:
+        - Health
+      summary: Root endpoint
+      description: Returns API information
+      operationId: getRoot
+      responses:
+        '200':
+          description: API information
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                    example: Payment Processing API
+                  version:
+                    type: string
+                    example: "1.0.0"
+                  docs:
+                    type: string
+                    example: /docs
+
+  /health:
+    get:
+      tags:
+        - Health
+      summary: Health check
+      description: Check API health status
+      operationId: healthCheck
+      responses:
+        '200':
+          description: API is healthy
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: healthy
+                  environment:
+                    type: string
+                    example: sandbox
+
+  /api/payments/purchase:
+    post:
+      tags:
+        - Payments
+      summary: Process purchase transaction
+      description: |
+        Process a direct charge transaction (authorize and capture in one step).
+        This endpoint charges the credit card immediately.
+      operationId: purchasePayment
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PaymentRequest'
+            examples:
+              basic:
+                summary: Basic purchase
+                value:
+                  amount: 100.00
+                  card_number: "4111111111111111"
+                  expiration_date: "1227"
+                  cvv: "123"
+                  first_name: "John"
+                  last_name: "Doe"
+              with_address:
+                summary: Purchase with billing address
+                value:
+                  amount: 250.50
+                  card_number: "4111111111111111"
+                  expiration_date: "1227"
+                  cvv: "123"
+                  first_name: "Jane"
+                  last_name: "Smith"
+                  address: "123 Main St"
+                  city: "New York"
+                  state: "NY"
+                  zip_code: "10001"
+                  description: "Payment for services"
+      responses:
+        '200':
+          description: Transaction successful
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentResponse'
+        '400':
+          description: Bad request - Invalid data or transaction failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /api/payments/authorize:
+    post:
+      tags:
+        - Payments
+      summary: Authorize transaction
+      description: |
+        Authorize a transaction without capturing funds.
+        This reserves the funds but doesn't charge them.
+        Use the capture endpoint to charge later.
+      operationId: authorizePayment
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AuthorizeRequest'
+            examples:
+              basic:
+                summary: Basic authorization
+                value:
+                  amount: 100.00
+                  card_number: "4111111111111111"
+                  expiration_date: "1227"
+                  cvv: "123"
+                  first_name: "John"
+                  last_name: "Doe"
+      responses:
+        '200':
+          description: Authorization successful
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentResponse'
+        '400':
+          description: Bad request - Invalid data or authorization failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /api/payments/capture:
+    post:
+      tags:
+        - Payments
+      summary: Capture authorized transaction
+      description: |
+        Capture funds from a previously authorized transaction.
+        This charges the funds that were previously authorized.
+        
+        **Important:**
+        - Only transactions created with "Authorize" operation can be captured
+        - Cannot capture "Purchase" transactions (they're already captured)
+        - Authorizations expire after 30 days
+        - Each authorization can only be captured once
+      operationId: capturePayment
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CaptureRequest'
+            examples:
+              full_capture:
+                summary: Full capture
+                value:
+                  transaction_id: "120076773630"
+              partial_capture:
+                summary: Partial capture
+                value:
+                  transaction_id: "120076773630"
+                  amount: 50.00
+      responses:
+        '200':
+          description: Capture successful
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentResponse'
+        '400':
+          description: Bad request - Transaction not found or already captured
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /api/payments/refund:
+    post:
+      tags:
+        - Payments
+      summary: Refund transaction
+      description: |
+        Refund a settled transaction (usually 24+ hours old).
+        Can be full or partial refund.
+        
+        **Important:**
+        - Works only on settled transactions (24+ hours old)
+        - For unsettled transactions, use VOID instead
+        - If amount is not provided, processes full refund
+      operationId: refundPayment
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RefundRequest'
+            examples:
+              full_refund:
+                summary: Full refund
+                value:
+                  transaction_id: "120076773630"
+              partial_refund:
+                summary: Partial refund
+                value:
+                  transaction_id: "120076773630"
+                  amount: 50.00
+                  card_number: "4111111111111111"
+      responses:
+        '200':
+          description: Refund successful
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentResponse'
+        '400':
+          description: Bad request - Transaction not settled or invalid
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /api/payments/void:
+    post:
+      tags:
+        - Payments
+      summary: Void transaction
+      description: |
+        Cancel a transaction before it's settled (usually within 24 hours).
+        
+        **Important:**
+        - Works only on unsettled transactions (usually within 24 hours)
+        - For settled transactions, use REFUND instead
+        - Completely cancels the transaction
+      operationId: voidPayment
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VoidRequest'
+            example:
+              transaction_id: "120076773630"
+      responses:
+        '200':
+          description: Void successful
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentResponse'
+        '400':
+          description: Bad request - Transaction not found or already settled
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /api/transactions:
+    get:
+      tags:
+        - Transactions
+      summary: Get all transactions
+      description: |
+        Retrieve all stored transactions with optional filters.
+        Supports pagination and filtering by type and status.
+      operationId: getTransactions
+      parameters:
+        - name: limit
+          in: query
+          description: Maximum number of transactions to return
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 1000
+            default: 100
+        - name: offset
+          in: query
+          description: Number of transactions to skip
+          required: false
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
+        - name: transaction_type
+          in: query
+          description: Filter by transaction type
+          required: false
+          schema:
+            type: string
+            enum: [purchase, refund, void, authorize, capture]
+        - name: status
+          in: query
+          description: Filter by status
+          required: false
+          schema:
+            type: string
+            enum: [success, failed]
+      responses:
+        '200':
+          description: List of transactions
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TransactionListResponse'
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /api/transactions/{transaction_id}:
+    get:
+      tags:
+        - Transactions
+      summary: Get transaction by ID
+      description: Retrieve a specific transaction by Authorize.Net transaction ID
+      operationId: getTransactionById
+      parameters:
+        - name: transaction_id
+          in: path
+          description: Authorize.Net transaction ID
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Transaction found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TransactionResponse'
+        '404':
+          description: Transaction not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /api/transactions/ref/{ref_transaction_id}:
+    get:
+      tags:
+        - Transactions
+      summary: Get transactions by reference ID
+      description: |
+        Retrieve all transactions that reference a specific transaction ID.
+        Useful for viewing refunds, voids, or captures related to an original transaction.
+      operationId: getTransactionsByRef
+      parameters:
+        - name: ref_transaction_id
+          in: path
+          description: Reference transaction ID
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: List of related transactions
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TransactionListResponse'
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+components:
+  schemas:
+    PaymentRequest:
+      type: object
+      required:
+        - amount
+        - card_number
+        - expiration_date
+        - cvv
+        - first_name
+        - last_name
+      properties:
+        amount:
+          type: number
+          format: float
+          minimum: 0.01
+          description: Transaction amount
+          example: 100.00
+        card_number:
+          type: string
+          minLength: 13
+          maxLength: 19
+          description: Credit card number
+          example: "4111111111111111"
+        expiration_date:
+          type: string
+          pattern: '^\d{4}$'
+          description: Expiration date in MMYY format
+          example: "1227"
+        cvv:
+          type: string
+          minLength: 3
+          maxLength: 4
+          description: CVV code
+          example: "123"
+        first_name:
+          type: string
+          minLength: 1
+          description: Cardholder first name
+          example: "John"
+        last_name:
+          type: string
+          minLength: 1
+          description: Cardholder last name
+          example: "Doe"
+        address:
+          type: string
+          nullable: true
+          description: Billing address
+          example: "123 Main St"
+        city:
+          type: string
+          nullable: true
+          description: City
+          example: "New York"
+        state:
+          type: string
+          nullable: true
+          description: State
+          example: "NY"
+        zip_code:
+          type: string
+          nullable: true
+          description: ZIP code
+          example: "10001"
+        description:
+          type: string
+          nullable: true
+          description: Transaction description
+          example: "Payment for services"
+
+    AuthorizeRequest:
+      type: object
+      required:
+        - amount
+        - card_number
+        - expiration_date
+        - cvv
+        - first_name
+        - last_name
+      properties:
+        amount:
+          type: number
+          format: float
+          minimum: 0.01
+          description: Authorization amount
+          example: 100.00
+        card_number:
+          type: string
+          minLength: 13
+          maxLength: 19
+          description: Credit card number
+          example: "4111111111111111"
+        expiration_date:
+          type: string
+          pattern: '^\d{4}$'
+          description: Expiration date in MMYY format
+          example: "1227"
+        cvv:
+          type: string
+          minLength: 3
+          maxLength: 4
+          description: CVV code
+          example: "123"
+        first_name:
+          type: string
+          minLength: 1
+          description: Cardholder first name
+          example: "John"
+        last_name:
+          type: string
+          minLength: 1
+          description: Cardholder last name
+          example: "Doe"
+        address:
+          type: string
+          nullable: true
+          description: Billing address
+          example: "123 Main St"
+        city:
+          type: string
+          nullable: true
+          description: City
+          example: "New York"
+        state:
+          type: string
+          nullable: true
+          description: State
+          example: "NY"
+        zip_code:
+          type: string
+          nullable: true
+          description: ZIP code
+          example: "10001"
+        description:
+          type: string
+          nullable: true
+          description: Transaction description
+          example: "Authorization for services"
+
+    CaptureRequest:
+      type: object
+      required:
+        - transaction_id
+      properties:
+        transaction_id:
+          type: string
+          description: Authorized transaction ID to capture
+          example: "120076773630"
+        amount:
+          type: number
+          format: float
+          minimum: 0.01
+          nullable: true
+          description: Capture amount (partial capture). If not provided, captures full authorized amount.
+          example: 100.00
+
+    RefundRequest:
+      type: object
+      required:
+        - transaction_id
+      properties:
+        transaction_id:
+          type: string
+          description: Original transaction ID to refund
+          example: "120076773630"
+        amount:
+          type: number
+          format: float
+          minimum: 0.01
+          nullable: true
+          description: Refund amount (partial refund). If not provided, full refund.
+          example: 50.00
+        card_number:
+          type: string
+          nullable: true
+          description: Last 4 digits of card (for some refund types)
+          example: "4111111111111111"
+
+    VoidRequest:
+      type: object
+      required:
+        - transaction_id
+      properties:
+        transaction_id:
+          type: string
+          description: Transaction ID to void
+          example: "120076773630"
+
+    PaymentResponse:
+      type: object
+      properties:
+        success:
+          type: boolean
+          description: Whether the transaction was successful
+          example: true
+        transaction_id:
+          type: string
+          nullable: true
+          description: Authorize.Net transaction ID
+          example: "120076773630"
+        message:
+          type: string
+          description: Response message
+          example: "This transaction has been approved."
+        response_code:
+          type: string
+          nullable: true
+          description: Authorize.Net response code
+          example: "1"
+        auth_code:
+          type: string
+          nullable: true
+          description: Authorization code
+          example: "O3ADT8"
+        timestamp:
+          type: string
+          format: date-time
+          description: Transaction timestamp
+          example: "2026-01-05T11:50:07.028665"
+
+    TransactionResponse:
+      type: object
+      properties:
+        id:
+          type: integer
+          description: Internal database ID
+          example: 1
+        transaction_id:
+          type: string
+          nullable: true
+          description: Authorize.Net transaction ID
+          example: "120076773630"
+        transaction_type:
+          type: string
+          enum: [purchase, refund, void, authorize, capture]
+          description: Type of transaction
+          example: "purchase"
+        amount:
+          type: number
+          format: float
+          nullable: true
+          description: Transaction amount
+          example: 100.00
+        status:
+          type: string
+          enum: [success, failed]
+          description: Transaction status
+          example: "success"
+        response_code:
+          type: string
+          nullable: true
+          description: Authorize.Net response code
+          example: "1"
+        auth_code:
+          type: string
+          nullable: true
+          description: Authorization code
+          example: "O3ADT8"
+        message:
+          type: string
+          nullable: true
+          description: Response message
+          example: "This transaction has been approved."
+        card_last_4:
+          type: string
+          nullable: true
+          description: Last 4 digits of card (PCI compliance)
+          example: "1111"
+        cardholder_name:
+          type: string
+          nullable: true
+          description: Cardholder name
+          example: "John Doe"
+        ref_transaction_id:
+          type: string
+          nullable: true
+          description: Reference transaction ID (for refund, void, capture)
+          example: "120076773630"
+        description:
+          type: string
+          nullable: true
+          description: Transaction description
+          example: "Payment for services"
+        correlation_id:
+          type: string
+          nullable: true
+          description: Correlation ID for tracing
+          example: null
+        created_at:
+          type: string
+          format: date-time
+          description: Transaction creation timestamp
+          example: "2026-01-05T11:50:07.028665"
+        updated_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: Last update timestamp
+          example: "2026-01-05T11:50:07.028665"
+
+    TransactionListResponse:
+      type: object
+      properties:
+        total:
+          type: integer
+          description: Total number of transactions matching the filters
+          example: 150
+        transactions:
+          type: array
+          items:
+            $ref: '#/components/schemas/TransactionResponse'
+
+    ErrorResponse:
+      type: object
+      properties:
+        detail:
+          type: string
+          description: Error message
+          example: "The transaction cannot be found."
+
+  securitySchemes:
+    # Future: API Key authentication
+    # ApiKeyAuth:
+    #   type: apiKey
+    #   in: header
+    #   name: X-API-Key
+
